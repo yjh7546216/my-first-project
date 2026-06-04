@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>별 피하기 게임</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #101820;
+      color: #f7f7f7;
+      font-family: Arial, sans-serif;
+    }
+
+    .game-wrap {
+      width: min(92vw, 720px);
+    }
+
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .score-panel {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 14px;
+    }
+
+    .best-board {
+      min-width: 120px;
+      text-align: right;
+      color: #cbd5df;
+      font-weight: 700;
+    }
+
+    .best-board ol {
+      margin: 4px 0 0;
+      padding-left: 28px;
+      color: #f7f7f7;
+      font-size: 13px;
+      line-height: 1.25;
+    }
+
+    button {
+      border: 0;
+      border-radius: 6px;
+      padding: 10px 14px;
+      background: #f2aa4c;
+      color: #101820;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    canvas {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      display: block;
+      border: 3px solid #f2aa4c;
+      background: linear-gradient(#22313f, #101820);
+    }
+
+    .hint {
+      margin-top: 10px;
+      color: #cbd5df;
+      text-align: center;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="game-wrap">
+    <div class="top">
+      <div>점수: <span id="score">0</span></div>
+      <div class="score-panel">
+        <div class="best-board">
+          <div>최고 점수</div>
+          <ol id="bestScores"></ol>
+        </div>
+        <button id="restart">다시 시작</button>
+      </div>
+    </div>
+    <canvas id="game" width="800" height="600" aria-label="별 피하기 게임"></canvas>
+    <p class="hint">방향키 또는 WASD로 움직여서 떨어지는 별을 피하세요.</p>
+  </main>
+
+  <script>
+    const canvas = document.querySelector("#game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.querySelector("#score");
+    const bestScoresEl = document.querySelector("#bestScores");
+    const restartBtn = document.querySelector("#restart");
+
+    const keys = new Set();
+    const player = { x: 380, y: 520, size: 34, speed: 6 };
+    let stars = [];
+    let score = 0;
+    let frame = 0;
+    let running = true;
+    let scoreSaved = false;
+
+    function loadBestScores() {
+      return JSON.parse(localStorage.getItem("starDodgeBestScores") || "[]");
+    }
+
+    function renderBestScores() {
+      const bestScores = loadBestScores();
+      bestScoresEl.innerHTML = "";
+
+      for (let i = 0; i < 5; i++) {
+        const item = document.createElement("li");
+        item.textContent = bestScores[i] ?? "-";
+        bestScoresEl.appendChild(item);
+      }
+    }
+
+    function saveBestScore() {
+      if (scoreSaved || score === 0) return;
+
+      const bestScores = loadBestScores();
+      bestScores.push(score);
+      bestScores.sort((a, b) => b - a);
+      localStorage.setItem("starDodgeBestScores", JSON.stringify(bestScores.slice(0, 5)));
+      scoreSaved = true;
+      renderBestScores();
+    }
+
+    function resetGame() {
+      player.x = 380;
+      player.y = 520;
+      stars = [];
+      score = 0;
+      frame = 0;
+      running = true;
+      scoreSaved = false;
+      scoreEl.textContent = score;
+    }
+
+    function drawPlayer() {
+      ctx.fillStyle = "#6ad4dd";
+      ctx.beginPath();
+      ctx.arc(player.x + player.size / 2, player.y + player.size / 2, player.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(player.x + 10, player.y + 10, 5, 5);
+      ctx.fillRect(player.x + 21, player.y + 10, 5, 5);
+    }
+
+    function drawStar(star) {
+      ctx.save();
+      ctx.translate(star.x, star.y);
+      ctx.rotate(star.spin);
+      ctx.fillStyle = "#f2aa4c";
+      ctx.beginPath();
+
+      for (let i = 0; i < 10; i++) {
+        const radius = i % 2 === 0 ? star.size : star.size / 2;
+        const angle = (Math.PI * 2 * i) / 10;
+        ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+      }
+
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function movePlayer() {
+      if (keys.has("ArrowLeft") || keys.has("a")) player.x -= player.speed;
+      if (keys.has("ArrowRight") || keys.has("d")) player.x += player.speed;
+      if (keys.has("ArrowUp") || keys.has("w")) player.y -= player.speed;
+      if (keys.has("ArrowDown") || keys.has("s")) player.y += player.speed;
+
+      player.x = Math.max(0, Math.min(canvas.width - player.size, player.x));
+      player.y = Math.max(0, Math.min(canvas.height - player.size, player.y));
+    }
+
+    function addStar() {
+      const size = 14 + Math.random() * 16;
+      stars.push({
+        x: size + Math.random() * (canvas.width - size * 2),
+        y: -size,
+        size,
+        speed: 2.5 + Math.random() * 2.5,
+        spin: Math.random() * Math.PI
+      });
+    }
+
+    function getSpeedBonus() {
+      return Math.min(score * 0.08, 7);
+    }
+
+    function getSpawnInterval() {
+      return Math.max(10, 34 - Math.floor(score / 5) * 3);
+    }
+
+    function getSpawnCount() {
+      return Math.min(1 + Math.floor(score / 20), 4);
+    }
+
+    function isHit(star) {
+      const dx = star.x - (player.x + player.size / 2);
+      const dy = star.y - (player.y + player.size / 2);
+      return Math.hypot(dx, dy) < star.size + player.size / 2 - 4;
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = "rgba(16, 24, 32, 0.72)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.font = "700 48px Arial";
+      ctx.fillText("게임 오버", canvas.width / 2, canvas.height / 2 - 18);
+      ctx.font = "700 24px Arial";
+      ctx.fillText(`최종 점수: ${score}`, canvas.width / 2, canvas.height / 2 + 28);
+    }
+
+    function loop() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      frame++;
+
+      if (running) {
+        movePlayer();
+        if (frame % getSpawnInterval() === 0) {
+          for (let i = 0; i < getSpawnCount(); i++) {
+            addStar();
+          }
+        }
+
+        stars.forEach((star) => {
+          star.y += star.speed + getSpeedBonus();
+          star.spin += 0.04;
+          drawStar(star);
+
+          if (isHit(star)) {
+            running = false;
+            saveBestScore();
+          }
+        });
+
+        stars = stars.filter((star) => {
+          if (star.y - star.size > canvas.height) {
+            score++;
+            scoreEl.textContent = score;
+            return false;
+          }
+          return true;
+        });
+
+        drawPlayer();
+      } else {
+        stars.forEach(drawStar);
+        drawPlayer();
+        drawGameOver();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener("keydown", (event) => {
+      keys.add(event.key);
+    });
+
+    window.addEventListener("keyup", (event) => {
+      keys.delete(event.key);
+    });
+
+    restartBtn.addEventListener("click", resetGame);
+
+    renderBestScores();
+    loop();
+  </script>
+</body>
+</html>
